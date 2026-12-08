@@ -543,6 +543,7 @@ See `stations-ai.md` for full reference. Key facts:
 | Landing radar instrument | Deferred — requires design doc with sketches |
 | Atmospheric visual effects (clouds, haze, re-entry glow) | Not yet designed |
 | Formal small-object rendering strategy (ships, containers, whatever comes after) | Deferred — ships and containers (now a real, promoted world object — see "Container rendering" above) both exist as data points; no formal cross-object strategy written up yet |
+| Ship Sensor Array (periodic, polled instrument values replacing routine DataBus telemetry; device state + value quality) | **Draft design, under review** — `Docs/sensor-array-design.md`. Not authoritative yet; invariants §12/§13 unchanged until accepted. Open: slotless instrument addressing, `ValueVariant`, base class vs. composition. Code mismatch noted there: sensors are `SpaceSimulation` fields, not installed ship equipment. |
 | Player-editable cockpit (runtime add/remove/edit of cockpit instruments) | Not designed — `CockpitUI`'s clean construction/lifecycle boundary was partly built in service of this, but the feature itself hasn't been designed |
 
 ---
@@ -718,6 +719,7 @@ known `MegastationMegaShelfTests` failure already documented above, unaffected).
 | `ship-mass-and-propulsion.md` | Docs-ai | Active reference for configured ship mass and installed-engine propulsion |
 | `ship-sizes-and-mass-ai.md` | Docs-ai | Ship size classes and length ranges — authoritative |
 | `ship-visual-system-design-spec.md` | Docs-ai | Ship visual architecture draft — semantic hulls, armour, attachment points |
+| `sensor-array-design.md` | Docs | Ship Sensor Array design — draft under review, not yet authoritative |
 | `Instrumentation-analysis.md` | Docs-ai | Sensors/modules → buses → instruments architecture, partly superseded by the telemetry-channel refactor it now notes inline |
 | `megastation-service-channels.md` | Docs-ai | Service Channels (SC1-SC3) design notes |
 | `bolon-b4a-review.md` | Docs-ai | Historical Bolon B4a checkpoint test-count record |
