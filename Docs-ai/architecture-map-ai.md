@@ -32,11 +32,17 @@ Foundation layer — no dependencies on any other Inferior project.
 - `RangeValue.cs` — `readonly record struct` (Low, High) — an instrument's operating envelope.
 - `SystemMessage.cs` — `SystemMessage` record + `SystemMessagePriority` enum for the System bus / console / HUD alerts.
 - `Topics.cs` — static string-constant topic names for all DataBus channels.
+- `TelemetryChannel.cs` — `TelemetryChannel<T>`: typed telemetry channel layered over `Bus<T>`, adding a common sample envelope.
+- `TelemetryContracts.cs` — telemetry metadata enums (`TelemetryValueKind`, `PhysicalQuantity`, `TelemetryReferenceFrame`) and related contract types.
+- `TelemetrySample.cs` — `TelemetrySample<T>`: one observation with session-local `SimulationTime` and channel `Sequence`.
+- `TopicPolicy.cs` — per-bus dispatch/retention/replay policy enums (`DispatchMode`, `RetentionMode`, `ReplayMode`) and `TopicPolicy` (e.g. `LatestState`).
+- `ShipSystemsTopology.cs` — ship power-diagram snapshot contract for the `ShipSystemsTopology` channel (node stages/kinds, consumed by the engineering panel).
 
 **Math/**
 
 - `DMath.cs` — double-precision math helpers (e.g. orbital angle).
 - `DVec3.cs` — double-precision 3D vector; used for all universe-space coordinates.
+- `CoordinateTransforms.cs` — pure double-precision coordinate transforms for universe-scale positions.
 - `Units.cs` — physical constants and unit-formatting helpers (AU, G, `FormatSpeed`, etc.).
 
 **Random/**
@@ -72,7 +78,7 @@ Foundation layer — no dependencies on any other Inferior project.
 
 Procedural universe generation. Depends on Core only.
 
-- `GalaxyGenerator.cs` — procedurally generates the fixed galaxy (`StarCount` = 20,480; spiral-arm + core distribution). *Note: doc comment in this file and other docs say "2048 stars" — stale, the actual constant is 20,480. Worth a one-line fix wherever that's repeated.*
+- `GalaxyGenerator.cs` — procedurally generates the fixed galaxy (`StarCount` = 20,480; spiral-arm + core distribution).
 - `LandingPad.cs` — single pad on a station exterior: size, occupancy, local position/orientation.
 - `OrbitalBody.cs` — orbital mechanics host: Keplerian elements, atmosphere, rotation, child bodies.
 - `PlanetData.cs` — planet record: type, temperature, atmosphere composition, wind.
@@ -127,6 +133,9 @@ Simulation domain model. Depends on Core, Galaxy.
 - `AntegaHullDefinitionFactory.cs` — 99 m, 120-container civilian hauler with segmented forward hatch, dorsal aft C5 bridge mount, and four external Atlas H10 engine mounts.
 - `HullSlot.cs` — single component-install location with category restriction and max-class soft cap.
 - `SlotCategory.cs` — enum restricting component types per slot (Reactor, Engine, Shield, Sensor, etc.).
+- `AttachmentCapability.cs` — `[Flags]` enum of what a hull attachment point accepts (Engine, Weapon, Sensor, Utility, LandingGear, NavigationLight, ...).
+- `HullSurfaceRole.cs` — semantic role enum for hull surfaces (PanelSeat, ExposedStructure, EngineMount, CockpitFrame, CockpitGlass, CargoDoor, ServiceSurface, ...).
+- `SemanticHullGeometry.cs` — semantic hull geometry records (`SemanticHullVertex`, `SemanticHullFace`, `HullDimensions`, ...) consumed by `SemanticHullMeshBuilder` and authoring conversion.
 
 **Hull/Authoring/**
 
@@ -140,6 +149,11 @@ Simulation domain model. Depends on Core, Galaxy.
 - `EnginePairGenerator.cs` — mirrored-pair validation/generation retained for workflows that specifically require a paired installation.
 - `EngineDefinitionLibrary.cs` — stable registry for manufactured engine variants, currently Mule H2, Needle H2, and Atlas Civilian Drive H10.
 - `AtlasEngineDefinitionFactory.cs` — 58.4 m large civilian H10 drive geometry, design intent, lights, and aft exhaust metadata.
+- `MuleEngineDefinitionFactory.cs` / `NeedleEngineDefinitionFactory.cs` — Mule H2 and Needle H2 engine variant definitions (geometry, design intent, variant IDs).
+- `EngineVariantDefinition.cs` — manufactured engine variant definition plus `EngineMountStandardIds`.
+- `EngineDesignIntent.cs` — `EngineDesignIntent` record and `EngineIntentRating` enum describing a variant's intended role/qualities.
+- `EngineVisualDefinition.cs` / `EngineVisualGeometry.cs` — engine visual definition, visual mode/state, and module-local mesh parts/triangles/material roles.
+- `EnginePresentationSnapshot.cs` — immutable per-engine/per-mount presentation state published for rendering (exhaust glow etc.).
 - `EngineMount.cs` — live hull-owned engine socket and its installed engine instance.
 - `EngineDefinition.cs` — immutable engine-family data including validated SI mass, maximum forward thrust, directional fractions, rotational torque, harmony count/endpoints, and quadratic harmony resolution.
 - `EngineInstance.cs` — unique installed engine condition and simulation-owned selected harmony state.
@@ -182,6 +196,7 @@ Simulation domain model. Depends on Core, Galaxy.
 - `PlanetaryCoordinateSensor.cs` — computes/publishes altitude, lat/lon, heading, speeds, temp, pressure.
 - `RadiationSensor.cs` — passive total ionizing flux from stellar sources at ship position.
 - `SolarSpectrumSensor.cs` — active scan-on-command sensor, publishes normalized spectral bins after a delay.
+- `SolarHeatSensor.cs` — passive radiometer for incoming bolometric stellar heat irradiance; no main-bus power, separate from radiation and spectrum instruments.
 
 **Ship/**
 
@@ -190,6 +205,7 @@ Simulation domain model. Depends on Core, Galaxy.
 - `ShipRotation.cs` — validated box-derived pitch/yaw/roll inertias, torque/inertia angular acceleration, assisted target-rate resolution, and bounded angular-velocity stepping.
 - `ShipPresentationBounds.cs` — gameplay-owned composite ship-local bounds from authored hull vertices plus transformed installed engine and cockpit geometry; cached by configuration revision for simulation inertia and presentation framing.
 - `SizeClass.cs` — hull class ratings: Small, Medium, Large, Capital.
+- `ShipSystemTopology.cs` — simulation-owned functional configuration of one ship: slot occupancy, bus ports, and connections.
 
 **Root**
 
@@ -204,15 +220,18 @@ Simulation domain model. Depends on Core, Galaxy.
 
 ## Inferior.Rendering
 
-3D rendering utilities and the per-subsystem GPU-mesh owners extracted this session. Depends on Core, Gameplay. 21 source files — this section is now complete (verified against `Inferior.Rendering/*.cs` during the A1 inventory pass, 2026-09-11).
+3D rendering utilities and the per-subsystem GPU-mesh owners extracted this session. Depends on Core, Gameplay. 28 source files (re-verified against `git ls-files Inferior.Rendering` on 2026-12-16).
 
 - `Camera3D.cs` — quaternion free-look camera, origin-shift rendering, `RenderScale` constant (`1e-9`), `ToRenderSpace`.
+- `ArbitraryReferenceAxis.cs` — shared "pick an axis not near-parallel to this direction" primitive for building a basis from a single direction.
+- `BasicEffectPresets.cs` — shared unlit vertex-colour `BasicEffect` preset for debug lines/grid overlays.
 - `CelestialBodyRenderer.cs` — star/planet body+glow+atmosphere drawing, orbit rings, planet-sphere GPU meshes (own UV-sphere tessellation, independent of `MeshFactory.CreateSphere`).
 - `ChamferedBox.cs` — generic axis-aligned chamfered-box geometry (6 faces/12 edge chamfers/8 corners) from one canonical 24-vertex set, auto-corrected winding.
 - `DetailLevel.cs` — render detail-tier enum (accepted by several draw calls, not yet used for LOD branching).
 - `DynamicLitMaterialSettings.cs` — named specular presets (Off/Subtle/Default/Strong/Tight) for `DynamicLit*` draw calls.
 - `EngineMeshBuilder.cs` / `EngineGpuMesh.cs` — build and upload authored engine visual geometry, including the mirrored-across-hull-X winding flip.
 - `GeometryBuilder.cs` — face/winding helpers (`AddConvexFace`/`AddFace`), `BuildDynamic` (VertexPositionNormalColorTexture, White baked, ship hull/nacelle/pylon), `BuildBaked` (VertexPositionColor, currently no callers).
+- `GpuBufferFactory.cs` — shared VertexBuffer/IndexBuffer creation for the semantic-hull, cockpit, and engine GPU-mesh uploaders.
 - `MeshFactory.cs` — sphere/ring/billboard-quad/box mesh generation. `CreateSphere` is used (star sphere); `CreateBox`/`CreateQuad` are dead code (zero callers) — early prototype geometry that predates station generation, superseded in spirit by `ChamferedBox`/`StationGenerator.PrepareBoxHullMesh`, never wired up or removed.
 - `MeshRenderer.cs` — draws over the shared `LitSurface.fx` effect (Content/Effects/LitSurface.fx): `DrawDynamicLit` / `DrawBakedColorLit`, plus station-only shadowed variants for Phase B (`DynamicLitShadowed`, `BakedColorLitShadowed`). DynamicLit callers share explicit specular/shininess, material-map, bump-strength and render-space eye-position binding; the default eye remains `Vector3.Zero` for origin-shifted `Camera3D` passes. `DrawDecalLit` (projected surface markings): same ambient+N·L lighting, real texture alpha output instead of DynamicLit's hard-coded 1.0 — caller sets an alpha-blend `BlendState` and a small `presentationDepthBias` (decals sit exactly on their receiver surface).
 - `RingPrimitive.cs` — shared ring-mesh scratch buffer + draw, used by celestial-body and station orbit rings.
@@ -227,6 +246,7 @@ Simulation domain model. Depends on Core, Galaxy.
 - `SunTuning.cs` — live-tunable sun glare/disc parameters (glare layer alphas, size multiplier, disc floor pixels) backing the sun tuning panel.
 - `Type1HullFactory.cs` — builds the Type-1 (legacy fallback) ship hull/nacelle/pylon meshes, used only when a hull has no `VisualGeometry`.
 - `VertexPositionNormalColorTexture.cs` — the shared lit-mesh vertex format (position/normal/colour/UV/`ArtificialLight`).
+- `WindingCorrection.cs` — the one centralized "does this triangle/quad face the intended direction, and if not flip it" implementation (A1 winding consolidation).
 
 ---
 
@@ -255,6 +275,7 @@ Self-contained UI framework. Depends on Core only.
 - `AnalogueNeedle.cs` — 180° sweep gauge, self-subscribes to DataBus via `Topic`.
 - `Button.cs` — clickable button, Space/Enter activation, `Clicked` event.
 - `ChoiceGroup.cs` — authoritative mutually-exclusive selection group backed by toggle buttons.
+- `DiagramCanvas.cs` — generic value-driven box-and-line diagram; knows nothing about ships, buses, or topics.
 - `CollapsiblePanel.cs` — titled panel that can hide/show arranged child content.
 - `EdgePanelHost.cs` — sliding edge-mounted panel with tab strip (left/right/top/bottom).
 - `GridPanel.cs` — fixed/auto/star row-column layout container.
@@ -289,6 +310,7 @@ Standalone MonoGame engineering tool for versioned loose object/ship authoring. 
 
 - `Program.cs` — entry point, runs `ObjectDesignerGame`.
 - `DesignerSurfaceControl.cs` — UI-owned 2D/3D editor surface bounds and clipping container.
+- `Controls/IncidentFaceRow.cs` — list row control for incident-face lookup/cycling in the inspector.
 - `ObjectDesignerGame.cs` — Beren editor shell: menu/toolbar, draw-order-separated 3D render-target preview, active orthographic projection, mutually-exclusive projection/constraint choices, multi-select vertex pick/drag/marquee/pan/zoom, numeric coordinate edits, save/reload, diagnostics/status panels, and reuse of `ShipMeshRenderer`.
 - `Content/Content.mgcb` — reference content manifest retained for source clarity; the project currently copies built game content instead of invoking a second content build.
 
@@ -296,6 +318,10 @@ Standalone MonoGame engineering tool for versioned loose object/ship authoring. 
 
 - `ProjectionKind.cs` — top/side/front orthographic projection enum.
 - `OrthographicProjection.cs` — screen/model projection math, projection axes, and axis labels.
+- `OrthographicNavigation.cs` — orthographic view pan/zoom navigation math.
+- `OrthographicVertexHitTester.cs` — screen-space vertex hit testing (`VertexHitCandidate`) for orthographic views.
+- `MetricGrid.cs` — metric grid-line generation (`MetricGridLine`) with spacing/opacity for orthographic views.
+- `LinearSnapMode.cs` — `LinearSnapMode` enum and `LinearSnap` helpers for snapped vertex translation.
 - `EditCommands.cs` — `IEditCommand`, single/multi-vertex move commands, and undo/redo clean-state tracking.
 - `VertexDragOperation.cs` — immutable drag-start snapshot for grouped vertex translation: selected stable IDs, original positions, active vertex, constraint mode/reference data, mouse start, and fixed active-face plane data for Face mode.
 - `ObjectDesignerSession.cs` — loaded document/session owner: multi-selection, active vertex, active face, last-valid preview hull, rebuild, validation, save/reload, incident-face lookup/cycling, overlay data, and stable-ID vertex mutation.
@@ -353,6 +379,9 @@ Entry point; references everything. Depends on Core, Galaxy, Gameplay, Persisten
 
 - `InferiorGame.cs` — MonoGame game class: owns the state machine, window mode, simulation lifecycle; global Ctrl+C rising-edge screenshot trigger (captured at end of `Draw()` via `Platform.HostServices`).
 - `Program.cs` — entry point, instantiates and runs `InferiorGame`.
+- `EngineDebugConfigurations.cs` — debug engine-configuration cycle (Mule H2 pair → Needle H2 pair → none) with HUD notification text.
+- `Properties/AssemblyInfo.cs` — assembly attributes (e.g. `InternalsVisibleTo` for tests).
+- `Content/Effects/` — compiled HLSL effects: `LitSurface.fx` (shared lit-surface shader: DynamicLit/BakedColorLit/shadowed/DecalLit techniques), `ShadowCaster.fx` (StationMap depth caster), `Atmosphere.fx` (analytic chord-length atmosphere shell), `EngineExhaustGlow.fx` (engine exhaust glow pulses).
 - `SpaceSimulation.cs` — sim-thread authority for the player ship and general `WorldObjectRegistry`; deterministically creates free shipping-container objects on system install, owns their independent `DynamicsParent` state, initializes station releases with centre velocity plus `omega x r`, and integrates rail-coherent gravity at the explicitly retained object-state timestamp. At the completed-tick boundary it atomically publishes one immutable `SimulationPresentationSnapshot` containing the same-generation ship and world/container snapshots; world rebuilds never publish out of band. Also owns ship physics, canonical station relocation, and player-hull cycling.
 - `Ships/PlayerShipCycleCatalog.cs` — stable Aries -> Cosmo -> Asterisk -> Beren -> Antega -> Aries order used by the simulation-owned cockpit control.
 - `TargetingSystem.cs` — maintains radar contacts, nav target, and hyperspace target for the player.
@@ -371,6 +400,10 @@ Entry point; references everything. Depends on Core, Galaxy, Gameplay, Persisten
 - `SystemSpaceState.Skybox.cs` — star hover/click hyperspace-target selection (rendering itself lives in `SkyboxRenderer`).
 - `SystemSpaceState.Stations.cs` — lightweight dots/orbit rings for every station; detailed hull/deco/glass/glow drawing only for the resident package. Actual resident bounds gate far/mid/near tier intersection so the complete mesh is not blindly submitted to all passes.
 - `SystemSpaceState.Targeting.cs` — `FeedRadarContacts`/`UpdatePadTargetPosition` (world state → targeting system).
+- `SystemSpaceState.ShipPositionMarker.cs` — debug own-ship position marker/axes and post-relocation ship-render diagnostic.
+- `SystemSpaceState.Specular.cs` — Brief S1 specular presets (`K` cycles Off/Subtle/Default/Strong/Tight; default Tight).
+- `SystemSpaceState.SystemMaterials.cs` — installs the system-lifetime M1 `SystemMaterialLibrary` and publishes its diagnostics.
+- `SystemSpaceState.ZoneDebug.cs` — Ctrl+F4 zone-type debug overlay reading `PlacedModule.DebugZones`.
 - `CockpitLayout.cs` — snapshot of open cockpit panels + active tabs, persisted across state transitions.
 - `GalaxyMapPayload.cs` — return-to-flight payload for `GalaxyMapState` (star, time, spawn pos/orient).
 - `GalaxyMapState.cs` — top-level galaxy map: camera, star selection, search, jump targeting; first-entry default system comes from `StarterSystemSelector.SelectStar`.
@@ -382,6 +415,10 @@ Entry point; references everything. Depends on Core, Galaxy, Gameplay, Persisten
 
 - `StationCycleController.cs` — debug station-cycle (Ctrl+F12 rising edge): orders system stations, issues relocation requests by `PersistenceId` via the canonical relocation path.
 - `StationCyclePlatformInput.cs` — platform chord detection helper for the cycle control.
+- `ShipInputMapper.cs` — keyboard/mouse → `PlayerInput` mapping (thrust axes, rising-edge toggles: V assist, G slipstream, X X-Stop, Z afterburner).
+- `MouseLookRebaser.cs` — mouse-look pitch/horizontal input with cursor rebasing.
+- `CockpitLightDebugInput.cs` — F1 / Ctrl+F1 canopy and Shift+F1 internal cockpit-light debug toggles.
+- `EngineDebugCyclePlatformInput.cs` — platform chord detection for the debug engine-configuration cycle.
 
 **Platform/**
 
@@ -401,6 +438,7 @@ Entry point; references everything. Depends on Core, Galaxy, Gameplay, Persisten
 - `ShipForwardReticleProjector.cs` — pure camera-originated ship-forward ray projection with viewport-edge clamping; independent of velocity and ship-centre convergence.
 - `CockpitUI.Targeting.cs` — targeting HUD drawing, radar/landing-radar/targeting-dirball updates.
 - `DriveInstrumentPanel.cs` — right cockpit-rail wing: drive mode, Newtonian engine harmony or slipstream harmonic, and speed readouts.
+- `EngineeringPanel.cs` — Inferior-specific adapter between the ship-engineering bus projection and the generic `DiagramCanvas`; subscribes only while its edge panel is open.
 
 **ShipBuilder/**
 
@@ -439,6 +477,7 @@ Entry point; references everything. Depends on Core, Galaxy, Gameplay, Persisten
 - `StationTextureRegistry.cs` — deterministic procedural panel texture-pixel preparation plus render-thread upload helpers; station variants are package-owned, not globally cached.
 - `StationVisualResidency.cs` — GraphicsDevice-free `StationVisualResidencyPolicy` (default 200 km load / 250 km unload with visual-class overrides), deterministic hysteresis/request-sequence state machine, and the zero-or-one disposable package slot used by `SystemSpaceState`.
 - `StationVisualUpload.cs` — station-specific 2 ms cooperative upload scheduler, ordered resource metadata, accumulated/frame/operation timing, oversized-operation detection, resource ownership transfer, and frame-budgeted cancellation/failure cleanup. It contains no `GraphicsDevice` dependency and is exercised directly by lifecycle tests.
+- `MegastationVisualLod.cs` — projected-size point/macro/complete megastation LOD policy and hysteresis state (independent of render depth tiers).
 - `StationYagiAntenna.cs` — Yagi antenna element builder: randomized geometry and placement.
 - `SurfaceTexture.cs` — enum of surface types (CleanPanel, TechPanel, Glass, etc.).
 - `TexturePainter.cs` — CPU pixel-buffer text drawing using `BitmapFonts` (class name inside is `TextPainter`).
@@ -477,6 +516,7 @@ Entry point; references everything. Depends on Core, Galaxy, Gameplay, Persisten
 - `MegastationWindows.cs` — `MegastationWindowPlanner`: Z2a deterministic habitation-window geometry.
 - `MegastationLighting.cs` — `MegastationLightingPlanner`: Z2b topology/role-driven glow lights.
 - `MegastationPlanarRegions.cs` — canonical CPU-side connected coplanar substrate shared by G1 attachments, G2a infrastructure, Fabric, mega-greeble, and Service Channels.
+- `MegastationSurfaceFeatureIndex.cs` — generation-local projection of windows/light fixtures into each planar region's UV frame for fast planner queries.
 - `MegastationAttachments.cs` — `MegastationAttachmentTransform`: G1 attached secondary-structure (module-as-greeble) placement/transform.
 - `MegastationInfrastructure.cs` — `MegastationInfrastructurePlanner`: G2a native machinery-housing/ventilation/tank installations.
 - `MegastationMegaGreebles.cs` — `MegastationMegaGreeblePlanner`: mega-greeble solar arrays (`SurfaceArray`, `RadialSolarWing`) and parabolic dishes — locked, see `!current-state.md`.
@@ -515,6 +555,8 @@ Entry point; references everything. Depends on Core, Galaxy, Gameplay, Persisten
 ---
 
 ## Inferior.Game.Test
+
+- Test files are not listed exhaustively; use `git ls-files '*Tests.cs'` for the full set.
 
 - Test execution is repository-wide and tiered by `Directory.Build.props`: `dotnet test Inferior.slnx`
   uses `TestProfiles/Fast.runsettings` and excludes `[Trait("Category", "Slow")]`; passing

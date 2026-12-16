@@ -83,7 +83,8 @@ dotnet build Inferior.slnx -c Release
 MonoGame content (fonts, textures) is compiled via `MonoGame.Content.Builder.Task`
 automatically on build. Content source is in `Inferior.Game/Content/Content.mgcb`.
 
-Test project: `Inferior.Game.Test` (xUnit).
+Test projects (xUnit): `Inferior.Game.Test`, `Inferior.Gameplay.Test`, `Inferior.UI.Test`,
+`Inferior.ObjectDesigner.Test`. Fast/Slow tiers are described in `Docs-ai/testing-ai.md`.
 
 ## Architecture
 
@@ -97,13 +98,14 @@ current source for file-level structure; do not duplicate its details here. Broa
 - `Inferior.Persistence` — persistence records and IO; no live gameplay objects.
 - `Inferior.UI` — self-contained retained-mode UI framework.
 - `Inferior.Game` — executable composition layer, game states, station generation, UI wiring.
-- `Inferior.Game.Test` — xUnit tests.
+- `Inferior.ObjectDesigner` — standalone MonoGame hull-authoring tool.
+- `*.Test` — xUnit test projects.
 
 Dependency direction is intentionally layered:
 
 ```text
-Core  ←  Galaxy  ←  Gameplay  ←  Persistence
 Core  ←  Galaxy  ←  Gameplay  ←  Rendering
+Core  ←─────────────────────────  Persistence
 Core  ←─────────────────────────  UI
 Core  ←  Galaxy  ←  Gameplay  ←  Game  (references everything)
 ```
@@ -120,7 +122,7 @@ features; use the architecture map and code.
 - Do not key branches on identity (category strings, names, concrete types) when a
   capability check (`MeshFactory != null` etc.) expresses the real condition — the
   first "special case" always orphans every later instance of the same kind. See
-  `!invariants.md` §13.
+  `!invariants.md` §14.
 - Do not build generic infrastructure before a concrete use case requires it.
 - Do not silently fix unrelated issues; report them separately unless they block the task.
 - Separate design discussion from implementation. When design is unsettled, do not make a
@@ -177,16 +179,18 @@ Detailed rules live in `!invariants.md`. Important highlights:
 
 ## Branch awareness — station shadows
 
-Current stable work must not assume station shadows exist. Master contains no shadow code.
+Master contains the station lighting pipeline from `Docs/station-lighting-pipeline-spec.md`:
+Phases A–C (real-time directional lighting in `LitSurface.fx`, the per-frame station shadow
+map via `ShadowCaster.fx` with hull and greeble casters) plus Brief S1 specular are implemented
+and visually confirmed. Phase D (FocusMap + dynamic objects) was abandoned and stays frozen
+on `feature/lighting-pipeline-phase-a`; do not revive it. The planetary eclipse term and
+free-object (ship/container) shadow participation are not implemented.
 
-The failed station lighting/shadow experiment is quarantined on
-`wip/station-lighting-shadows` (stable recovery branch: `recovery/no-station-lighting-shadows`).
-Treat it as read-only history — do not copy experimental shadow code back into stable
-branches.
-
-The agreed replacement design is `Docs/station-lighting-pipeline-spec.md` (fresh, phased
-implementation). Shadow/lighting work happens only through explicitly scoped tasks based
-on that spec. Historical context: `Docs-archive/Shadow_fail_retrospective.md`.
+The original failed shadow experiment is quarantined on `wip/station-lighting-shadows`
+(stable recovery branch: `recovery/no-station-lighting-shadows`). Treat it as read-only
+history — do not copy its code into stable branches. Further shadow/lighting work happens only
+through explicitly scoped tasks based on the spec. Historical context:
+`Docs-archive/Shadow_fail_retrospective.md`.
 
 ## Current-state maintenance
 
