@@ -13,9 +13,9 @@
 | Language | C# / .NET 10 |
 | Platform | Windows (for now) |
 | Units | Metres, 0.01 m precision |
-| Galaxy | 2048 stars, fixed seed, deterministic per-star seed from coords |
-| Visual style | Low-poly flat-shaded 3D, original Elite aesthetic |
-| Rendering | BasicEffect only — no custom shaders |
+| Galaxy | 20,480 stars (`GalaxyGenerator.StarCount`), fixed seed, deterministic per-star seed from coords |
+| Visual style | Low-poly flat-shaded ships; dark, industrial, asymmetrical, detail-rich stations |
+| Rendering | Custom HLSL effects: shared `LitSurface.fx` lit-surface shader (directional light, station shadow map, specular), plus `ShadowCaster.fx`, `Atmosphere.fx`, `EngineExhaustGlow.fx`. `BasicEffect` is still used for the skybox, star/planet spheres (pre-baked lighting), and debug lines. |
 
 ---
 
@@ -44,11 +44,14 @@ Lighting targets (initial, intentionally left open for future improvement):
 | Planet terminator | Self-shadowing sphere |
 | Ship shadow | On nearby surfaces when landing |
 
-**Station lighting/shadows:** not part of current stable presentation. The agreed design
-is `Docs/station-lighting-pipeline-spec.md` — one custom lit-surface shader (directional
-light, shadow maps, planetary eclipse term computed per frame; specular and normal maps
-as reserved later phases). The failed first shadow experiment is quarantined on
-`wip/station-lighting-shadows`; treat it as historical only.
+**Station lighting/shadows:** design authority is `Docs/station-lighting-pipeline-spec.md`
+— one custom lit-surface shader (directional light, shadow maps, planetary eclipse term
+computed per frame). Phases A–C (real-time directional lighting, the per-frame station
+shadow map with hull and per-class greeble casters) are implemented and visually confirmed,
+as is Brief S1 specular. Phase D (FocusMap + dynamic objects) was abandoned. The planetary eclipse term (Phase E) is not implemented:
+`EclipseFactor` is always 1.0. Free objects (ships, containers) do not yet cast into or
+receive the station shadow map. The original failed shadow experiment on
+`wip/station-lighting-shadows` is historical only.
 
 Principle: **visual systems must not become authoritative sources for station position,
 orientation, velocity, or relocation.**
@@ -79,6 +82,8 @@ Chase camera:
 
 ### Newtonian flight with flight assist
 Full Newtonian physics. No hard speed cap — the drive's standing-wave stability degrades at high offsets, giving a natural soft ceiling. "Flight assist off" available as an expert mode.
+
+Current implementation: each installed engine has selectable **harmonies** that set both thrust output and a per-harmony speed ceiling (approach-to-ceiling taper). See `ship-engines-thrust.md` / `ship-mass-and-propulsion.md` for the active propulsion reference. Flight-assist-off torque control is not implemented yet.
 
 ### The drive
 Not a rocket. Creates a **standing wave of ionised metal ions** partially switched through A-band hyperspace. The asymmetry produces thrust.
@@ -259,9 +264,9 @@ Commander in replacement ship:
 
 ## DataBus architecture
 
-One static hub, eight typed buses. Sim thread publishes; main thread drains once per `Game.Update()`. `CommandBus` runs in reverse (main thread publishes, sim thread drains at top of each tick).
+One static hub of typed channels. Sim thread publishes; main thread drains once per `Game.Update()`. `CommandBus` runs in reverse (main thread publishes, sim thread drains at top of each tick).
 
-Eight buses: `System` (status messages), `Instruments` (live doubles), `InstrumentState` (damage/efficiency), `InstrumentRanges` (min/max at startup), `Radar` (contacts), `RadarLost` (contact IDs), `Spectra` (spectrum scan results), `Target` (selected target changes).
+Eleven channels (see `Inferior.Core/DataBus/DataBus.cs`): `SystemMessages`, `ScalarTelemetry`, `VectorTelemetry`, `SpectrumTelemetry`, `TelemetryInfo`, `DeviceInfo`, `DeviceState`, `ShipSystemsTopology`, `Radar`, `RadarLost`, `Target`. Telemetry channels carry a `TelemetrySample<T>` envelope; each bus has an explicit `TopicPolicy` (dispatch/retention/replay). Rules for the instrumentation path are in `!invariants.md` §13.
 
 Topic convention: `ComponentName.ValueName`. Multiple instances: `ComponentName_N.ValueName`.
 
@@ -337,4 +342,4 @@ Two procedural + two exception tiers:
 - Internal component hit probability — confirmed direction: `(1 − elementIntegrity)²`, not yet fully spec'd
 - Multiplayer: not planned but architecture should not exclude it — no time compression in flight
 - Generator fuel: nuclear (no refuel) or consumable? Undecided
-- Lore epoch / time scale for in-game date display
+- In-game time scale / calendar advancement (the epoch is fixed: start date `6864-07-19`, `E3.326-07-19` Galactic Era)

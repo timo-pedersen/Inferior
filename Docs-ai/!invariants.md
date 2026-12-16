@@ -223,9 +223,9 @@ The depth-tier system and geometric detail system solve different problems.
 - The game/render thread owns station GPU resource creation and disposal; visual residency must not become an authority for station position or orbit.
 - The game's darkness, silhouettes, lit windows, sparse glow, piping/cabling, and procedural industrial detail are part of its visual identity; do not casually normalize them toward generic bright readability.
 
-Lighting-pipeline constraints (design agreed, implementation phased — see `Docs/station-lighting-pipeline-spec.md`):
+Lighting-pipeline constraints (see `Docs/station-lighting-pipeline-spec.md`; Phases A–C implemented, D abandoned, E eclipse not yet built):
 
-- Vertex colour never contains a directional lighting term once Phase A lands; bake-time colour is albedo × AO (+ deliberate overrides) only.
+- Vertex colour never contains a directional lighting term; bake-time colour is albedo × AO (+ deliberate overrides) only. Baked static artificial light lives in its own `ArtificialLight` (`COLOR1`) vertex channel, not in vertex colour.
 - Any shadow system must use the same authoritative station-local transforms for caster, receiver, and visible draw.
 - Receiver bias must never visibly move a contact shadow; large receiver normal offsets are forbidden as an acne workaround.
 - Planetary/moon shadowing is an analytic eclipse term, never geometry in a shadow map.
