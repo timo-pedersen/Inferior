@@ -59,6 +59,8 @@ public sealed partial class SystemSpaceState : GameState
     private readonly SpriteFont      _font;
     private readonly SpaceSimulation _simulation;
     private readonly ContentManager  _content;
+    internal Mcp.McpPilotInput? McpPilot { get; init; }
+    internal Mcp.McpOverlay? McpOverlay { get; init; }
 
     // ── System data ───────────────────────────────────────────────────────────
     private Star       _star   = null!;
@@ -487,6 +489,8 @@ public sealed partial class SystemSpaceState : GameState
 
     public override void OnExit()
     {
+        McpPilot?.Suspend();
+        McpOverlay?.Close();
         // Stop ship from drifting while browsing maps
         _simulation.SetInput(PlayerInput.Zero);
         _stationCycle.Reset();
@@ -547,6 +551,16 @@ public sealed partial class SystemSpaceState : GameState
             _simulation.PresentationState;
         _frameShipSnap = presentation?.Ship;
         _frameWorldSnap = presentation?.World;
+        bool mcpComposing = McpOverlay?.UpdateInput(keys, IsGameActive && !_uiMouseMode && !_debugCameraMode &&
+            _frameShipSnap?.FlightMode == FlightMode.SystemNewtonian &&
+            _hyperspace.Mode is not (FlightMode.EnteringFlatHyperspace or FlightMode.FlatHyperspace)) == true;
+        if (mcpComposing)
+        {
+            keys = new KeyboardState();
+            mouse = new MouseState(_gd.Viewport.Width / 2, _gd.Viewport.Height / 2,
+                _prevMouse.ScrollWheelValue, ButtonState.Released, ButtonState.Released,
+                ButtonState.Released, ButtonState.Released, ButtonState.Released);
+        }
         SyncContainerVisuals(_frameWorldSnap);
         // A non-null snapshot alone is NOT sufficient here: several ticks can publish
         // snapshots (system install, station generation) before the sim thread even looks
@@ -855,8 +869,20 @@ public sealed partial class SystemSpaceState : GameState
             ButtonState.Released, ButtonState.Released, ButtonState.Released,
             ButtonState.Released, ButtonState.Released);
 
-        if (_uiMouseMode)
+        if (mcpComposing)
         {
+            // Typing is human takeover, not flight. Cancel the remote lease and
+            // send neutral input without freezing the simulation or braking for the pilot.
+            McpPilot?.Suspend();
+            _shipMouseLook.RequestRebase();
+            _lastFlightInput = PlayerInput.Zero;
+            _simulation.SetInput(PlayerInput.Zero);
+            if (_frameShipSnap != null) UpdateShipFollowingCamera(_frameShipSnap);
+            if (IsGameActive) Mouse.SetPosition(_gd.Viewport.Width / 2, _gd.Viewport.Height / 2);
+        }
+        else if (_uiMouseMode)
+        {
+            McpPilot?.Suspend();
             _shipMouseLook.RequestRebase();
             // UI mode — UI gets mouse/keyboard; ship rotation is frozen.
             _cockpitUI.HandleUiInput(dt, new InputState(mouse, _prevMouse, keys, _prevKeys));
@@ -895,6 +921,7 @@ public sealed partial class SystemSpaceState : GameState
         }
         else if (_debugCameraMode)
         {
+            McpPilot?.Suspend();
             _shipMouseLook.RequestRebase();
             // Debug camera — free-look, ship receives no input and stays put.
             // Cursor is locked to window centre (same as ship mode) so look is always-on.
@@ -907,6 +934,7 @@ public sealed partial class SystemSpaceState : GameState
         }
         else if (_hyperspace.Mode is FlightMode.EnteringFlatHyperspace or FlightMode.FlatHyperspace)
         {
+            McpPilot?.Suspend();
             _shipMouseLook.RequestRebase();
             // Hyperspace — sim is frozen; camera is driven directly by UpdateEnteringHyperspace /
             // UpdateFlatHyperspace. Do NOT let ship-follow overwrite the camera pose here.
@@ -927,7 +955,12 @@ public sealed partial class SystemSpaceState : GameState
                     PublishCameraMessage("Chase camera reset.");
                 _lastFlightInput = ConsumeOrbitalCameraFlightInput(_lastFlightInput);
             }
-            _simulation.SetInput(_lastFlightInput);
+            // Remote pilot supplies bounded continuous input through the exact same
+            // PlayerInput path as keyboard/mouse. Human input always wins.
+            _simulation.SetInput(McpPilot?.Select(_lastFlightInput,
+                _frameShipSnap?.FlightMode == FlightMode.SystemNewtonian &&
+                !_waitingForStationRelocationSnapshot && !_chaseCamera.IsOrbitalEditActive)
+                ?? _lastFlightInput);
             if (_frameShipSnap != null)
                 UpdateShipFollowingCamera(_frameShipSnap);
             if (IsGameActive) Mouse.SetPosition(_gd.Viewport.Width / 2, _gd.Viewport.Height / 2);
@@ -1015,7 +1048,7 @@ public sealed partial class SystemSpaceState : GameState
             _simulation.SetShipMoveSpeed(ComputeShipSpeed(shipPos));
         }
 
-        if (!_uiMouseMode)
+        if (!_uiMouseMode && !mcpComposing)
             HandleKeyboard(keys, mouse);
 
         // Flat hyperspace update runs every tick regardless of UI mode
@@ -1031,6 +1064,7 @@ public sealed partial class SystemSpaceState : GameState
 
         var t = _pendingTransition;
         _pendingTransition = null;
+        if (t != null) McpPilot?.Suspend();
         return t;
     }
 
@@ -1170,6 +1204,8 @@ public sealed partial class SystemSpaceState : GameState
         // HUD alert overlay — drawn after UI so it's always on top
         sb.Begin(blendState: BlendState.AlphaBlend);
         _cockpitUI.DrawHudAlert(sb);
+        McpOverlay?.Draw(sb, _font, _pixel, gd.Viewport, McpPilot?.Available == true,
+            _frameShipSnap?.RemotePilot?.Active == true);
         sb.End();
     }
 

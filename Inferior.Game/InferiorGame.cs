@@ -16,6 +16,9 @@ public class InferiorGame : Microsoft.Xna.Framework.Game
     private GameStateMachine _stateMachine = new();
     private SpriteFont _font = null!;
     private readonly SpaceSimulation _simulation = new();
+    private readonly Mcp.McpGameBridge? _mcpBridge;
+    private readonly Mcp.InferiorMcpServer? _mcpServer;
+    private readonly Mcp.McpOverlay? _mcpOverlay;
 
     // ── Window mode ───────────────────────────────────────────────────────────
 
@@ -35,8 +38,14 @@ public class InferiorGame : Microsoft.Xna.Framework.Game
 
     // ── Constructor ───────────────────────────────────────────────────────────
 
-    public InferiorGame()
+    public InferiorGame(bool enableMcp = false)
     {
+        if (enableMcp)
+        {
+            _mcpBridge = new Mcp.McpGameBridge(_simulation);
+            _mcpServer = new Mcp.InferiorMcpServer(_mcpBridge);
+            _mcpOverlay = new Mcp.McpOverlay(_mcpBridge.Messages);
+        }
         _graphics = new GraphicsDeviceManager(this);
         _graphics.PreferredBackBufferWidth  = DefaultWindowWidth;
         _graphics.PreferredBackBufferHeight = DefaultWindowHeight;
@@ -50,7 +59,10 @@ public class InferiorGame : Microsoft.Xna.Framework.Game
     {
         _simulation.Start();
 
-        Window.TextInput += (_, e) => InputState.PushTypedChar(e.Character);
+        Window.TextInput += (_, e) =>
+        {
+            if (_mcpOverlay?.TryType(e.Character) != true) InputState.PushTypedChar(e.Character);
+        };
 
         // Forward resize events to the active game state so UI panels reflow correctly.
         Window.ClientSizeChanged += (_, _) =>
@@ -62,6 +74,7 @@ public class InferiorGame : Microsoft.Xna.Framework.Game
         // exists and ApplyChanges() takes effect. base.Initialize() also runs
         // LoadContent(), so the state machine is live and OnResize() will reflow the UI.
         ApplyWindowMode();
+        _mcpServer?.Start();
     }
 
     protected override void LoadContent()
@@ -71,7 +84,11 @@ public class InferiorGame : Microsoft.Xna.Framework.Game
 
         _stateMachine.Register(new GalaxyMapState(GraphicsDevice, _font));
         _stateMachine.Register(new SystemMapState(GraphicsDevice, _font));
-        _stateMachine.Register(new SystemSpaceState(GraphicsDevice, _font, _simulation, Content));
+        _stateMachine.Register(new SystemSpaceState(GraphicsDevice, _font, _simulation, Content)
+        {
+            McpPilot = _mcpBridge?.Pilot,
+            McpOverlay = _mcpOverlay
+        });
 
         var galaxy = GalaxyGenerator.Generate();
         var starterResult = StarterSystemSelector.SelectStar(galaxy);
@@ -87,12 +104,13 @@ public class InferiorGame : Microsoft.Xna.Framework.Game
             Exit();
 
         var keys = Keyboard.GetState();
-        if (keys.IsKeyDown(Keys.F12) && !_prevKeys.IsKeyDown(Keys.F12))
+        bool mcpCapturing = _mcpOverlay?.IsCapturing == true;
+        if (!mcpCapturing && keys.IsKeyDown(Keys.F12) && !_prevKeys.IsKeyDown(Keys.F12))
             CycleWindowMode();
 
         bool ctrlDown = keys.IsKeyDown(Keys.LeftControl) || keys.IsKeyDown(Keys.RightControl);
         bool prevCtrlDown = _prevKeys.IsKeyDown(Keys.LeftControl) || _prevKeys.IsKeyDown(Keys.RightControl);
-        if (ctrlDown && keys.IsKeyDown(Keys.C) && !(prevCtrlDown && _prevKeys.IsKeyDown(Keys.C)))
+        if (!mcpCapturing && ctrlDown && keys.IsKeyDown(Keys.C) && !(prevCtrlDown && _prevKeys.IsKeyDown(Keys.C)))
             _screenshotRequested = true;
 
         _prevKeys = keys;
@@ -106,8 +124,15 @@ public class InferiorGame : Microsoft.Xna.Framework.Game
 
     protected override void OnExiting(object sender, ExitingEventArgs args)
     {
-        _simulation.Stop();
+        try { _mcpServer?.Dispose(); }
+        finally { _simulation.Stop(); }
         base.OnExiting(sender, args);
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing) _mcpServer?.Dispose();
+        base.Dispose(disposing);
     }
 
     protected override void Draw(GameTime gameTime)
@@ -115,6 +140,7 @@ public class InferiorGame : Microsoft.Xna.Framework.Game
         GraphicsDevice.Clear(Color.Black);
         _stateMachine.Draw(gameTime, GraphicsDevice, _spriteBatch!);
         base.Draw(gameTime);
+        _mcpBridge?.CaptureRequestedScreenshot(GraphicsDevice);
 
         if (_screenshotRequested)
         {

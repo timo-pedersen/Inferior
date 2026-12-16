@@ -71,7 +71,7 @@ public class Simulation
     private void Tick(double dt)
     {
         CommandBus.Drain();          // apply any commands queued by the main thread
-        var input = _input;          // read snapshot once — consistent across tick
+        var input = _input.AtTimestamp(Stopwatch.GetTimestamp()); // read once; expire remote leases
 
         GameClock.Advance(dt);
         UpdateEnvironment();

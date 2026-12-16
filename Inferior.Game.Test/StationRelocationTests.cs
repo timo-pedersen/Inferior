@@ -3,12 +3,15 @@ using Inferior.Core.Math;
 using Inferior.Core.Simulation;
 using Inferior.Galaxy;
 using Inferior.Game;
+using Inferior.Game.Mcp;
+using Inferior.Game.Ships;
 using Inferior.Game.States;
 using Inferior.Gameplay;
 using Inferior.Gameplay.Hull;
 using Inferior.Gameplay.Ship;
 using Inferior.Rendering;
 using Microsoft.Xna.Framework;
+using System.Text.Json;
 using Xunit;
 
 namespace Inferior.Game.Test;
@@ -22,6 +25,70 @@ public sealed class StationRelocationTests
     {
         var sample = FindStation(station => station.OrbitParent == null);
         AssertRelocatedToStation(sample);
+    }
+
+    [Fact]
+    public void McpStationProximityUsesThePostPhysicsShipPositionAndMatchesPublishedLkm()
+    {
+        var sample = FindStation(station => station.OrbitParent == null);
+        GameClock.Reset();
+        var simulation = new SpaceSimulation();
+        simulation.SetShip(new Ship
+        {
+            HullTypeId = AriesHullDefinitionFactory.HullId,
+            Position = OldShipPosition(),
+        });
+        simulation.InstallSystem(sample.Star, sample.System);
+        simulation.RequestStationRelocation(sample.Station.PersistenceId!, 450.0);
+        simulation.TickForTests(PlayerInput.Zero, 1.0 / 60.0);
+        // A normal subsequent tick: the ship and station both travel along the orbit.
+        simulation.TickForTests(PlayerInput.Zero, 1.0 / 60.0);
+
+        var snapshot = simulation.ShipState!;
+        var station = Assert.IsType<SpaceSimulation.StationProximitySnapshot>(snapshot.NearestStationProximity);
+        var expectedStation = sample.System.Stations.Single(s => s.PersistenceId == station.StationPersistenceId);
+        var expectedPosition = EclipticToGalaxy(sample.System, sample.System.GetStationPosition(expectedStation, snapshot.SimTime));
+        var expectedDistance = System.Math.Max(0, (expectedPosition - snapshot.Position).Length - SpaceSimulation.StationPhysicalRadius(expectedStation));
+        AssertVecClose(expectedPosition, station.StationPosition, 0.0);
+        Assert.Equal(expectedDistance, station.SurfaceDistanceMeters);
+        Assert.Equal(snapshot.LkmZone, SpaceSimulation.ClassifyLkm(station.SurfaceDistanceMeters).Zone);
+
+        var bridge = new McpGameBridge(simulation);
+        var options = new JsonSerializerOptions(JsonSerializerDefaults.Web);
+        var shipObservation = JsonSerializer.SerializeToElement(bridge.GetShipState(), options);
+        var proximityObservation = JsonSerializer.SerializeToElement(bridge.GetStationProximity(), options);
+        var bundledProximity = shipObservation.GetProperty("nearestStation");
+        Assert.Equal(snapshot.TickSequence, bundledProximity.GetProperty("tickSequence").GetInt64());
+        Assert.Equal(snapshot.LkmZone, proximityObservation.GetProperty("lkmZone").GetInt32());
+        Assert.Equal(expectedDistance, proximityObservation.GetProperty("surfaceDistanceMeters").GetDouble());
+        Assert.Equal(snapshot.Position.X, proximityObservation.GetProperty("shipPositionAtSampleMeters")[0].GetDouble());
+        Assert.Equal(bundledProximity.GetRawText(), proximityObservation.GetRawText());
+    }
+
+    [Fact]
+    public void RemoteGearSelectionCannotExceedStationLkmLimit()
+    {
+        var sample = FindStation(station => station.OrbitParent == null);
+        GameClock.Reset();
+        var simulation = new SpaceSimulation();
+        simulation.SetShip(ShipBuilder.NewShip("type-1").WithPosition(OldShipPosition())
+            .WithDefaultStartingComponents().Build());
+        simulation.InstallSystem(sample.Star, sample.System);
+        simulation.RequestStationRelocation(sample.Station.PersistenceId!, 450.0);
+        simulation.TickForTests(PlayerInput.Zero, 1.0 / 60.0);
+        simulation.TickForTests(PlayerInput.Zero, 1.0 / 60.0);
+        var pilot = new McpPilotInput();
+        pilot.Select(PlayerInput.Zero, true);
+        Assert.NotNull(pilot.Request(PlayerInput.Zero, 2000, newtonianGearRequested: 15));
+        for (int i = 0; i < 3; i++)
+        {
+            simulation.TickForTests(pilot.Select(PlayerInput.Zero, true), 1.0 / 60.0);
+            var snapshot = simulation.ShipState!;
+            Assert.Equal(3, snapshot.LkmZone);
+            Assert.True(snapshot.NewtonianGearCount > snapshot.LkmMaxGear + 1);
+            Assert.Equal(snapshot.LkmMaxGear, snapshot.NewtonianGear);
+            Assert.True(snapshot.Propulsion!.SpeedCeilingMps > 0);
+        }
     }
 
     [Fact]

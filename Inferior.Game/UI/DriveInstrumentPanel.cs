@@ -164,7 +164,6 @@ public sealed class DriveInstrumentPanel : Control, IDisposable
 
             if (_xStopActive > 0.5)
             {
-                y -= LineH;  // replace last row with X-STOP indicator
                 DrawRow(sb, renderer, theme, "", "X-STOP", px, ref y, pw, S, colDim,
                     new Color(255, 80, 80));
             }

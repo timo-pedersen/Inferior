@@ -249,7 +249,24 @@ public sealed class SpaceSimulation : Simulation
         CockpitPresentationSnapshot? Cockpit = null,
         ShipPresentationBounds? PresentationBounds = null,
         ShipPropulsionSnapshot? Propulsion = null,
-        ShipRotationSnapshot? Rotation = null);
+        ShipRotationSnapshot? Rotation = null,
+        StationProximitySnapshot? NearestStationProximity = null,
+        RemotePilotReceipt? RemotePilot = null);
+
+    /// <summary>Simulation-owned acknowledgment of input delivered to normal Newtonian
+    /// physics, retained after the last applied tick so a slower reader cannot miss it.</summary>
+    public sealed record RemotePilotReceipt(long RequestId, int AppliedTicks,
+        long FirstAppliedTick, long LastAppliedTick, bool Active);
+
+    /// <summary>Value-only proximity observation for the same completed tick as ShipSnapshot.
+    /// Unlike the pre-physics environment diagnostic, this uses the published ship position.</summary>
+    public sealed record StationProximitySnapshot(
+        string? StationPersistenceId,
+        string StationName,
+        DVec3 StationPosition,
+        double CentreDistanceMeters,
+        double PhysicalRadiusMeters,
+        double SurfaceDistanceMeters);
 
     public sealed record ShippingContainerSnapshot(
         WorldObjectSnapshot State,
@@ -280,6 +297,7 @@ public sealed class SpaceSimulation : Simulation
     private double _pendingPresentationSimTime;
     private ShipSnapshot? _pendingShipSnapshot;
     private bool _pendingPresentationPublished;
+    private RemotePilotReceipt? _remotePilotReceipt;
     private ShipPropulsionApplication _lastPropulsionApplication;
     private DVec3 _lastTargetAngularVelocityLocalRadPerSec;
 
@@ -537,6 +555,7 @@ public sealed class SpaceSimulation : Simulation
         _lastFlightAssistForceN = 0.0;
         _lastFlightAssistAccelerationMps2 = 0.0;
         EngineVisualState engineVisualState = EngineVisualState.Idle;
+        long appliedRemoteRequestId = 0;
 
         int shipCycleRequests = Interlocked.Exchange(ref _shipHullCycleRequests, 0);
         for (int i = 0; i < shipCycleRequests; i++)
@@ -588,6 +607,11 @@ public sealed class SpaceSimulation : Simulation
             goto PublishSnapshot;
         }
 
+        // A remote pilot lease is offered only for normal system flight. Recheck
+        // the authoritative mode here, not just the input producer's snapshot.
+        if (input.ExpiresAtTimestamp != long.MaxValue && _currentFlightMode != FlightMode.SystemNewtonian)
+            input = PlayerInput.Zero;
+
         // ── Afterburner toggle (rising edge; SystemNewtonian only; no re-trigger while active) ──
         if (input.AfterburnerToggle && !_prevAfterburnerToggle && !_afterburnerActive
             && _currentFlightMode == FlightMode.SystemNewtonian)
@@ -627,23 +651,20 @@ public sealed class SpaceSimulation : Simulation
             yawInput += ShipRotation.NormalizeLegacyMouseInput(yawJitter, ship.TurnRateYaw);
         }
 
-        // ── Flight Assist toggle (atmospheric only, rising edge) ──────────
+        // ── Flight Assist (keyboard edge or explicit remote state) ────────
         if (input.FlightAssistToggle && !_prevFlightAssistToggle)
-        {
-            _flightAssistEnabled = !_flightAssistEnabled;
-            DataBus.SystemMessages.Publish(Topics.System.All,
-                new SystemMessage(_flightAssistEnabled ? "flight assist on" : "flight assist off"));
-        }
+            SetFlightAssistEnabled(!_flightAssistEnabled);
         _prevFlightAssistToggle = input.FlightAssistToggle;
+        if (input.RemotePilotRequestId > 0 && input.FlightAssistRequested is { } requestedAssist &&
+            _currentFlightMode == FlightMode.SystemNewtonian)
+            SetFlightAssistEnabled(requestedAssist);
 
         // ── X-Stop toggle (one consumed event per distinct key press) ─────
         if (ConsumeXStopToggle(input) && _currentFlightMode == FlightMode.SystemNewtonian)
-        {
-            _xStopActive = !_xStopActive;
-            if (_xStopActive) _xStopCompleteAnnounced = false;
-            DataBus.SystemMessages.Publish(Topics.System.All,
-                new SystemMessage(_xStopActive ? "X-Stop active" : "X-Stop cancelled"));
-        }
+            SetXStopActive(!_xStopActive);
+        if (input.RemotePilotRequestId > 0 && input.XStopRequested is { } requestedXStop &&
+            _currentFlightMode == FlightMode.SystemNewtonian)
+            SetXStopActive(requestedXStop);
 
         // ── Slipstream / flight mode toggle (rising edge) ─────────────────
         if (input.SlipstreamToggle && !_prevSlipstreamToggle && !_afterburnerActive)
@@ -672,19 +693,8 @@ public sealed class SpaceSimulation : Simulation
         if (_currentFlightMode == FlightMode.SystemNewtonian)
         {
             int topIdx = GetMaximumHarmonyCount(ship) - 1;
-            int previous = _newtonianGear;
             if (gearChangeSteps != 0)
-            {
-                _newtonianGear = Math.Clamp(
-                    _newtonianGear + gearChangeSteps,
-                    0,
-                    topIdx);
-            }
-            if (_newtonianGear != previous)
-            {
-                SetSharedEngineHarmony(ship, _newtonianGear + 1);
-                TriggerClunk(ship.ClunkDurationMs);
-            }
+                SetNewtonianGear(ship, Math.Clamp(_newtonianGear + gearChangeSteps, 0, topIdx));
         }
         else if (_currentFlightMode == FlightMode.SystemSlipstream)
         {
@@ -747,6 +757,8 @@ public sealed class SpaceSimulation : Simulation
             }
 
             _currentFlightMode = newMode;
+            if (input.ExpiresAtTimestamp != long.MaxValue && newMode != FlightMode.SystemNewtonian)
+                input = PlayerInput.Zero;
             UpdateReferenceFrame(ship);
             DataBus.SystemMessages.Publish(Topics.System.All, new SystemMessage(
                 newMode == FlightMode.AtmosphericNewtonian ? "Entering atmosphere" : "Leaving atmosphere"));
@@ -755,6 +767,14 @@ public sealed class SpaceSimulation : Simulation
         // ── LKM zone update (space modes only) ───────────────────────────
         if (_currentFlightMode is FlightMode.SystemNewtonian or FlightMode.SystemSlipstream)
             UpdateLkmZones(ship, dt);
+
+        // Resolve an absolute remote request after refreshing LKM. Use the same
+        // harmony/clunk path as manual gear shifts, without repeatedly shifting
+        // above the legal gear then having physics clamp it back down.
+        if (_currentFlightMode == FlightMode.SystemNewtonian && input.RemotePilotRequestId > 0 &&
+            input.NewtonianGearRequested is { } requestedGear)
+            SetNewtonianGear(ship, Math.Clamp(requestedGear, 0,
+                Math.Min(GetMaximumHarmonyCount(ship) - 1, _lkmMaxGear)));
 
         // ── Clunk timer (runs in all flight modes) ────────────────────────
         if (_clunkTimer > 0)
@@ -765,6 +785,7 @@ public sealed class SpaceSimulation : Simulation
         {
             case FlightMode.SystemNewtonian:
                 TickNewtonianPhysics(ship, input, dt);
+                appliedRemoteRequestId = input.RemotePilotRequestId;
                 engineVisualState = ResolveEngineVisualState(ship, input);
                 break;
             case FlightMode.SystemSlipstream:
@@ -798,6 +819,14 @@ public sealed class SpaceSimulation : Simulation
         _prevFwdSpeedMs   = snapFwdSpd;
 
         long snapTickSequence = presentationTickSequence;
+        if (appliedRemoteRequestId > 0)
+        {
+            _remotePilotReceipt = _remotePilotReceipt is { } previous && previous.RequestId == appliedRemoteRequestId
+                ? previous with { AppliedTicks = previous.AppliedTicks + 1, LastAppliedTick = snapTickSequence, Active = true }
+                : new RemotePilotReceipt(appliedRemoteRequestId, 1, snapTickSequence, snapTickSequence, true);
+        }
+        else if (_remotePilotReceipt is { Active: true } activeReceipt)
+            _remotePilotReceipt = activeReceipt with { Active = false };
         DVec3 shipMovementDuringTick = ship.Position - _nearestStationShipPosition;
         var postPhysicsProximity = ComputeNearestStationProximity(ship.Position, GameClock.SimTime);
         var postPhysicsLkm = ClassifyLkm(postPhysicsProximity.SurfaceDistance);
@@ -833,7 +862,13 @@ public sealed class SpaceSimulation : Simulation
             BuildCockpitSnapshot(ship),
             configuredBounds,
             BuildPropulsionSnapshot(ship),
-            BuildRotationSnapshot(ship, configuredBounds));
+            BuildRotationSnapshot(ship, configuredBounds),
+            postPhysicsProximity.Station is { } nearestStation
+                ? new StationProximitySnapshot(nearestStation.PersistenceId, nearestStation.Name,
+                    postPhysicsProximity.GalaxyPosition, postPhysicsProximity.CentreDistance,
+                    postPhysicsProximity.PhysicalRadius, postPhysicsProximity.SurfaceDistance)
+                : null,
+            _remotePilotReceipt);
 
         _lastStationProximityTickDiagnostic = new StationProximityTickDiagnostic(
             snapTickSequence,
@@ -1173,10 +1208,7 @@ public sealed class SpaceSimulation : Simulation
         // instead of having to wait for it to finish or re-press X.
         if (_xStopActive &&
             (input.ThrustForward != 0 || input.ThrustLateral != 0 || input.ThrustVertical != 0))
-        {
-            _xStopActive = false;
-            DataBus.SystemMessages.Publish(Topics.System.All, new SystemMessage("X-Stop cancelled"));
-        }
+            SetXStopActive(false);
 
         // X-Stop: maximum braking toward reference velocity, then hold indefinitely.
         // refVel is live (UpdateReferenceFrame recomputes it every tick from the actual
@@ -1741,6 +1773,31 @@ public sealed class SpaceSimulation : Simulation
 
         _lastConsumedXStopToggleSequence = input.XStopToggleSequence;
         return input.XStopToggle;
+    }
+
+    private void SetXStopActive(bool active)
+    {
+        if (_xStopActive == active) return;
+        _xStopActive = active;
+        if (active) _xStopCompleteAnnounced = false;
+        DataBus.SystemMessages.Publish(Topics.System.All,
+            new SystemMessage(active ? "X-Stop active" : "X-Stop cancelled"));
+    }
+
+    private void SetFlightAssistEnabled(bool enabled)
+    {
+        if (_flightAssistEnabled == enabled) return;
+        _flightAssistEnabled = enabled;
+        DataBus.SystemMessages.Publish(Topics.System.All,
+            new SystemMessage(enabled ? "flight assist on" : "flight assist off"));
+    }
+
+    private void SetNewtonianGear(Ship ship, int gear)
+    {
+        if (_newtonianGear == gear) return;
+        _newtonianGear = gear;
+        SetSharedEngineHarmony(ship, gear + 1);
+        TriggerClunk(ship.ClunkDurationMs);
     }
 
     private void ApplyPropulsionForce(

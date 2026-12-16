@@ -30,7 +30,7 @@ public static class FlightConstants
     public const double XStopBrakeFactor   = 4.0;
 
     // ── LKM STATION ZONES ────────────────────────────────────────────────
-    // (radius in metres from station centre, maxGearIndex is 0-based)
+    // (distance in metres from the canonical station surface, maxGearIndex is 0-based)
     public static readonly (double radius, int maxGearIndex)[] StationLkmZones =
     [
         (8_000, 5),   // outer zone: 8 km,  max gear 6 (1 600 m/s)

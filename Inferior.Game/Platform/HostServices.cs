@@ -28,14 +28,9 @@ internal static class HostServices
     /// </summary>
     public static void SaveScreenshot(GraphicsDevice gd)
     {
-        int width  = gd.PresentationParameters.BackBufferWidth;
-        int height = gd.PresentationParameters.BackBufferHeight;
-
-        var pixels = new Color[width * height];
-        gd.GetBackBufferData(pixels);
-
-        var texture = new Texture2D(gd, width, height);
-        texture.SetData(pixels);
+        var (texture, pixels) = CaptureBackbuffer(gd);
+        int width = texture.Width;
+        int height = texture.Height;
 
         string directory = Path.Combine(AppContext.BaseDirectory, ScreenshotDirectoryName);
         Directory.CreateDirectory(directory);
@@ -59,6 +54,38 @@ internal static class HostServices
             if (RuntimeInformation.IsOSPlatform(OSPlatform.Windows))
                 TrySetClipboardImage(pixels, width, height);
         });
+    }
+
+    /// <summary>Render-thread-only capture for remote observation; no file or clipboard side effects.</summary>
+    public static byte[] CaptureScreenshotPng(GraphicsDevice gd)
+    {
+        var (texture, _) = CaptureBackbuffer(gd);
+        using (texture)
+        using (var stream = new MemoryStream())
+        {
+            texture.SaveAsPng(stream, texture.Width, texture.Height);
+            return stream.ToArray();
+        }
+    }
+
+    private static (Texture2D Texture, Color[] Pixels) CaptureBackbuffer(GraphicsDevice gd)
+    {
+        int width = gd.PresentationParameters.BackBufferWidth;
+        int height = gd.PresentationParameters.BackBufferHeight;
+        var pixels = new Color[width * height];
+        gd.GetBackBufferData(pixels);
+
+        var texture = new Texture2D(gd, width, height);
+        try
+        {
+            texture.SetData(pixels);
+            return (texture, pixels);
+        }
+        catch
+        {
+            texture.Dispose();
+            throw;
+        }
     }
 
     // ── Windows clipboard (CF_DIB) ───────────────────────────────────────────────
